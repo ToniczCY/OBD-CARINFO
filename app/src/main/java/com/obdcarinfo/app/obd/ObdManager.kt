@@ -15,6 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 
 /**
  * Owns the single connection to the dongle, polls the values the page shows,
@@ -63,6 +64,20 @@ object ObdManager {
     private const val RETRY_DELAY_MS = 5000L
 
     @Volatile var direction: DirectionDetector? = null
+    @Volatile var gears: GearEstimator? = null
+
+    /** Ford gearbox (TCM, header 7E1) values tried for the current gear. */
+    private val FORD_GEAR_DIDS = listOf("11B3", "16B3")
+    private const val PID_GEAR = 0xA4 // standard "transmission actual gear", newer cars only
+
+    @Volatile private var gearNum: Int? = null
+    @Volatile private var gearSrc: String? = null
+    private var fordDid: String? = null
+    private var fordMatches = 0
+    private var fordTotal = 0
+    private var fordRejected = false
+    private var fordLast: Int? = null
+    private var lastRpm = 0.0
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
@@ -112,7 +127,7 @@ object ObdManager {
         status = s
         message = msg
         if (s != "connected") {
-            readings.clear(); mil = null; dtcs = null; direction?.reset()
+            readings.clear(); mil = null; dtcs = null; direction?.reset(); gearNum = null; gearSrc = null
         }
     }
 
@@ -131,8 +146,14 @@ object ObdManager {
             list.forEach { (code, type) -> put(JSONObject().put("code", code).put("type", type)) }
         })
         val d = direction
-        o.put("dir", if (status == "connected") d?.gear ?: "P" else "P")
-        o.put("braking", status == "connected" && d?.braking == true)
+        val on = status == "connected"
+        o.put("motion", if (on) d?.motion ?: "N" else "N")
+        o.put("gearNum", if (on) gearNum ?: JSONObject.NULL else JSONObject.NULL)
+        o.put("gearSrc", if (on) gearSrc ?: JSONObject.NULL else JSONObject.NULL)
+        o.put("gearPid", if (on) gearPidName() else JSONObject.NULL)
+        // No standard way to read the parking brake, so P is never shown from live data yet.
+        o.put("park", JSONObject.NULL)
+        o.put("braking", on && d?.braking == true)
         vin?.let { v ->
             val info = Vin.decode(v)
             o.put("vin", v)
@@ -173,6 +194,8 @@ object ObdManager {
             desc = "$id · $protocol"
             setStatus("connected", "")
             vin = runCatching { elm.readVin() }.getOrNull()
+            gears?.setCar(vin)
+            findFordGear(elm)
             readCodes(elm)
             poll(elm, supported)
         } finally {
@@ -202,6 +225,7 @@ object ObdManager {
                 for (p in pids) if (PIDS[p]?.slow == true) read(elm, p)
                 if ("bat" in w) elm.batteryVoltage()?.let { readings["bat"] = it.toDouble() }
             }
+            updateGear(elm, supported, cycle)
             if (cycle > 0 && cycle % 200 == 0) checkMil(elm)
             cycle++
             if (pids.isEmpty()) delay(500)
@@ -213,6 +237,62 @@ object ObdManager {
         currentCoroutineContext().ensureActive()
         PIDS[pid]?.decode?.invoke(data)?.forEach { (k, v) -> readings[k] = v }
         if (pid == 0x0D) data.getOrNull(0)?.let { direction?.onSpeed(it.toDouble()) }
+    }
+
+    private fun gearPidName(): Any = when (gearSrc) {
+        "ford" -> "Ford gearbox $fordDid"
+        "obd" -> "OBD PID A4"
+        else -> JSONObject.NULL
+    }
+
+    /** On Fords (or cars we can't identify), checks whether the gearbox answers a known gear request. */
+    private suspend fun findFordGear(elm: Elm327) {
+        fordDid = null; fordMatches = 0; fordTotal = 0; fordRejected = false; fordLast = null
+        val make = vin?.let { Vin.decode(it).make }
+        if (make != null && make != "Ford") return
+        for (did in FORD_GEAR_DIDS) {
+            val d = runCatching { elm.queryMode22("7E1", did) }.getOrNull() ?: continue
+            if (d.isNotEmpty() && d[0] in 0..15) { fordDid = did; return }
+        }
+    }
+
+    /**
+     * Picks the gear number: the standard gear value if the car has it, else Ford's gearbox value
+     * (checked against the calculated gear before it's trusted), else the gear calculated from
+     * engine speed and road speed.
+     */
+    private suspend fun updateGear(elm: Elm327, supported: Set<Int>, cycle: Int) {
+        val kmh = readings["spd"] ?: return
+        val rpm = readings["rpm"] ?: return
+        val d = direction
+        val moving = d?.motion == "D" && kmh > 3
+        if (moving && abs(d?.accel ?: 9.0) < 1.0 && abs(rpm - lastRpm) < 120) gears?.learn(kmh, rpm)
+        lastRpm = rpm
+        val est = if (moving) gears?.estimate(kmh, rpm) else null
+
+        val std: Int? = if (PID_GEAR in supported) {
+            elm.queryPid(PID_GEAR)?.getOrNull(1)?.let { b -> (b shr 4).takeIf { it in 1..10 } }
+        } else null
+
+        val did = fordDid
+        if (std == null && did != null && !fordRejected && cycle % 2 == 0) {
+            val v = runCatching { elm.queryMode22("7E1", did) }.getOrNull()?.getOrNull(0)
+            fordLast = v
+            if (moving && v != null && est != null && fordTotal < 30) {
+                fordTotal++
+                if (v == est) fordMatches++
+                if (fordTotal >= 20 && fordMatches < fordTotal * 0.6) fordRejected = true
+            }
+        }
+        val ford = fordLast?.takeIf { !fordRejected && did != null && it in 1..8 && (fordTotal >= 20 || est == null) }
+
+        when {
+            !moving -> { gearNum = null; gearSrc = null }
+            std != null -> { gearNum = std; gearSrc = "obd" }
+            ford != null -> { gearNum = ford; gearSrc = "ford" }
+            est != null -> { gearNum = est; gearSrc = "calc" }
+            else -> { gearNum = null; gearSrc = null }
+        }
     }
 
     /** Check-engine light and code count (PID 01); re-reads codes if the count changed. */

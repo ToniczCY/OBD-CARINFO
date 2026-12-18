@@ -32,7 +32,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,label:focus-within
 .logo img{width:100%;height:100%;object-fit:contain;border-radius:50%}
 .logo.has{border:0;background:#fff}
 .gr{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-.gr .big{font-size:52px;font-weight:700;line-height:1;width:48px;text-align:center;color:var(--acc)}
+.gr .big{font-size:52px;font-weight:700;line-height:1;min-width:48px;text-align:center;color:var(--acc)}
 .strip{display:flex;gap:6px}
 .strip span{font-size:15px;font-weight:600;color:#59616c;width:32px;height:32px;border-radius:9px;display:grid;place-items:center}
 .strip span.on{background:var(--acc);color:#04121f}
@@ -73,7 +73,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,label:focus-within
  .vh b{font-size:15px}
  .fig{flex:1;height:auto;min-height:110px}
  .gr{gap:10px;flex-wrap:nowrap}
- .gr .big{font-size:38px;width:34px}
+ .gr .big{font-size:38px;min-width:34px}
  .strip span{width:28px;height:28px;font-size:13px}
  .tt span{width:34px;height:34px}.tt span svg{width:22px;height:22px}
  .tg{grid-template-columns:repeat(3,minmax(0,1fr));align-content:start;overflow-y:auto;gap:8px}
@@ -85,7 +85,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,label:focus-within
 @container scr (orientation:portrait) and (min-width:600px){
  .app{padding:18px;gap:14px}
  .fig{height:300px}
- .gr .big{font-size:60px;width:56px}
+ .gr .big{font-size:60px;min-width:56px}
  .tg{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
  .tl{min-height:120px;border-radius:22px;padding:16px}
  .tl span{font-size:15px}
@@ -98,7 +98,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,label:focus-within
  .top{grid-column:1/-1}
  .cc{padding:20px;gap:14px}
  .fig{flex:1;height:auto;min-height:200px}
- .gr .big{font-size:64px;width:60px}
+ .gr .big{font-size:64px;min-width:60px}
  .tg{grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(130px,auto);align-content:start;gap:14px;overflow-y:auto}
  .tl{border-radius:24px;padding:20px}
  .tl span{font-size:16px}
@@ -119,7 +119,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,label:focus-within
 .scr.half .vh{grid-column:2}
 .scr.half .fig{grid-column:1;grid-row:1/3;height:auto}
 .scr.half .gr{grid-column:2;align-content:start}
-.scr.half .gr .big{font-size:56px;width:52px}
+.scr.half .gr .big{font-size:56px;min-width:52px}
 .scr.half .tt{margin-left:0}
 .scr.half .tg{grid-template-columns:repeat(3,minmax(0,1fr));align-content:start;overflow-y:auto;gap:10px;padding-top:6px}
 .scr.half .tl b{font-size:30px}
@@ -230,6 +230,11 @@ button:focus-visible,select:focus-visible,input:focus-visible,label:focus-within
             <ul class="tlist" id="tlist"></ul>
           </div>
           <div class="sec">
+            <h4>Gearbox</h4>
+            <div class="ss" id="box"><button data-v="auto" aria-pressed="true">Automatic</button><button data-v="man" aria-pressed="false">Manual</button></div>
+            <p class="note" id="gearNote" style="margin:10px 0 0"></p>
+          </div>
+          <div class="sec">
             <h4>Boost unit</h4>
             <div class="ss" id="unit"><button data-v="bar" aria-pressed="true">bar</button><button data-v="psi" aria-pressed="false">psi</button></div>
           </div>
@@ -252,7 +257,7 @@ const CAL_PHOTO={fw:[.2684,.6861],rw:[.7859,.6868],r:.068,hl:[.164,.538],tl:[.89
 const CAL_CUT={fw:[.1885,.7579],rw:[.8162,.7592],r:.083,hl:[.0621,.4976],tl:[.9479,.3936],face:'left'};
 let CAL0=CAL_CUT;
 const BR=window.Android||null;
-const P={unit:store.get('unit','bar'),color:store.get('color','#e8eaed'),photo:store.get('photo',null),cut:store.get('cut',false),logo:store.get('logo',null),name:store.get('name',''),cal:store.get('cal',CAL0),demo:store.get('demo',!BR),demoFaults:true};
+const P={box:store.get('box','auto'),unit:store.get('unit','bar'),color:store.get('color','#e8eaed'),photo:store.get('photo',null),cut:store.get('cut',false),logo:store.get('logo',null),name:store.get('name',''),cal:store.get('cal',CAL0),demo:store.get('demo',!BR),demoFaults:true};
 let LIVE=null;
 /* called by the Android side */
 window.obd={
@@ -502,13 +507,28 @@ function step(dt){
 }
 /* readings from the simulation or from the car */
 function cur(){if(P.demo)return R;const r=Object.assign({},LIVE&&LIVE.readings||{});
- if(r.spd!=null&&LIVE.dir=='R')r.spd=-r.spd;
+ if(r.spd!=null&&LIVE.motion=='R')r.spd=-r.spd;
  if(r.rate==null&&r.maf!=null)r.rate=r.maf/14.7/.745*3.6;return r}
-/* P when stopped, D moving forwards, R moving backwards */
-function gearNow(){if(!P.demo)return LIVE&&LIVE.dir||'P';const v=R.spd;if(Math.abs(v)<.5)return'P';return v<0?'R':'D'}
+/* N when stopped (P only if the car reports the parking brake), R reversing, D or the gear number when moving forwards */
+function gearInfo(){
+ if(P.demo){const v=R.spd;return{motion:Math.abs(v)<.5?'N':v<0?'R':'D',num:v>2&&sel=='D'?gear:null,park:null,src:'demo'}}
+ const L=LIVE||{};return{motion:L.motion||'N',num:L.gearNum??null,park:L.park??null,src:L.gearSrc||null,pid:L.gearPid||null}}
+function gearNow(){const g=gearInfo();
+ if(g.motion=='R')return'R';
+ if(g.motion=='N')return g.park===true?'P':'N';
+ if(g.num!=null)return P.box=='man'?String(g.num):'D'+g.num;
+ return P.box=='man'?'—':'D'}
+let gearNoteKey='';
+function showGearNote(){const g=gearInfo();
+ const t=P.demo?'Demo mode shows a simulated gearbox.':
+  stat()[3]?'Connect to see where the gear comes from.':
+  g.src=='obd'||g.src=='ford'?`Reading the gear from the car (${g.pid}).`:
+  'Calculated from engine speed and road speed. It learns your gear ratios over the first few drives, then shows the gear while you drive.';
+ const full=t+' When stopped the app shows N; it shows P only if your car reports the parking brake, and so far no car data for this has been found.';
+ if(full!=gearNoteKey){gearNoteKey=full;$('gearNote').textContent=full}}
 function isNight(){if(P.demo){const L=lightState();return!!(L&&L.head)}const h=new Date().getHours();return h>=18||h<6}
 function lightState(){if(stat()[3])return null;
- if(!P.demo)return{head:false,high:false,brake:!!LIVE.braking,rev:LIVE.dir=='R'};
+ if(!P.demo)return{head:false,high:false,brake:!!LIVE.braking,rev:LIVE.motion=='R'};
  const name=PH[ph][0];return{head:true,high:false,brake:name=='stop'||(name=='wait'&&sel!='N'),rev:R.spd<-.3}}
 function stat(){
  if(P.demo)return['Demo mode: simulated drive','Demo','#a78bfa',null];
@@ -525,7 +545,9 @@ function draw(){
   if(!ok){b.textContent=phd||'—';$('p_'+k).style.width='0%';return}
   const [val,u]=BY[k][2](r);b.innerHTML=`${val}<small>${u}</small>`;$('p_'+k).style.width=Math.max(0,Math.min(1,BY[k][3](r)))*100+'%'});
  const g=phd?'—':gearNow();$('gBig').textContent=g;
- $('gStrip').innerHTML=['P','R','D'].map(x=>`<span class="${x==g?'on':''}">${x}</span>`).join('');
+ const strip=P.box=='man'?['R','N','1','2','3','4','5','6']:['P','R','N','D'],hit=P.box=='man'?g:g[0];
+ const sk=strip.join()+hit;if($('gStrip').dataset.k!==sk){$('gStrip').dataset.k=sk;$('gStrip').innerHTML=strip.map(x=>`<span class="${x==hit?'on':''}">${x}</span>`).join('')}
+ showGearNote();
  const ch=$('chip');ch.textContent=short;ch.style.setProperty('--c',c);$('pst').textContent=long;
  const L=lightState();
  $('tLow').hidden=$('tHigh').hidden=!P.demo;
@@ -550,6 +572,8 @@ function anim(dt){
 function press(id,v){document.querySelectorAll('#'+id+' button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v==v))}
 function seg(id,fn){$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;press(id,b.dataset.v);fn(b.dataset.v);draw()})}
 seg('unit',v=>{P.unit=v;store.set('unit',v)});
+seg('box',v=>{P.box=v;store.set('box',v)});
+press('box',P.box);
 seg('face',v=>{P.cal.face=v;store.set('cal',P.cal)});
 seg('demoSeg',v=>{P.demo=v=='on';store.set('demo',P.demo);P.demoFaults=true;if(P.demo){if(BR)try{BR.disconnect()}catch(e){}}else autoConnect();drawFaults(true)});
 press('unit',P.unit);press('demoSeg',P.demo?'on':'off');

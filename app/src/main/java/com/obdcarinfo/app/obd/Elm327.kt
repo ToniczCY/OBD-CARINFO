@@ -10,6 +10,10 @@ class Elm327(private val t: ObdTransport) {
     var isCan = true
         private set
 
+    /** True for 11-bit CAN (ELM protocols 6 and 8), where manufacturer requests below work. */
+    var isCan11 = true
+        private set
+
     /** Resets and configures the dongle, then wakes the car's ECU. Returns the dongle's ID string. */
     suspend fun initialize(): String {
         drain()
@@ -24,13 +28,14 @@ class Elm327(private val t: ObdTransport) {
         if (!compact(r).contains("4100")) throw IOException(explain(r))
         val pn = compact(command("ATDPN")).removePrefix("A")
         isCan = pn.firstOrNull()?.let { it in '6'..'9' || it in 'A'..'C' } ?: true
+        isCan11 = pn.firstOrNull()?.let { it == '6' || it == '8' } ?: true
         return id.lines().firstOrNull { it.contains("ELM", ignoreCase = true) }?.trim() ?: "ELM327"
     }
 
     /** Set of supported mode-01 PIDs, read from the 0100 / 0120 / 0140 bitmasks. */
     suspend fun supportedPids(): Set<Int> {
         val result = mutableSetOf<Int>()
-        for (base in listOf(0x00, 0x20, 0x40)) {
+        for (base in listOf(0x00, 0x20, 0x40, 0x60, 0x80, 0xA0)) {
             val d = queryPid(base) ?: break
             if (d.size < 4) break
             for (i in 0 until 32) {
@@ -58,6 +63,25 @@ class Elm327(private val t: ObdTransport) {
         val hex = line.substring(prefix.length).filter { it.isDigit() || it in 'A'..'F' }
         if (hex.length < 2) return null
         return IntArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16) }
+    }
+
+    /**
+     * Manufacturer request (mode 22) to one module, e.g. header "7E1" (gearbox) and DID "11B3".
+     * Returns the data bytes, or null if the module didn't answer. Restores the normal header after.
+     */
+    suspend fun queryMode22(header: String, did: String): IntArray? {
+        if (!isCan11) return null
+        command("ATSH$header")
+        try {
+            val resp = command("22$did", 1500)
+            val prefix = "62$did".uppercase()
+            val line = resp.lines().map { compact(it) }.firstOrNull { it.startsWith(prefix) } ?: return null
+            val hex = line.substring(prefix.length).filter { it.isDigit() || it in 'A'..'F' }
+            if (hex.length < 2) return null
+            return IntArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16) }
+        } finally {
+            command("ATSH7DF")
+        }
     }
 
     /** Reads trouble codes: mode "03" (stored, answer 43) or "07" (pending, answer 47). */

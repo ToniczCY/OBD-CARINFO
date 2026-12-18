@@ -32,7 +32,8 @@ and a **demo mode** that plays a simulated drive without a car.
 | Battery voltage | Measured by the dongle |
 | Fault codes, check engine light, Clear codes | Standard OBD-II modes 03, 07, 04 and PID 01 |
 | Make and year | The car's VIN |
-| P / D / R | Best guess: P when stopped; D or R from the phone's motion sensor as the car moves off. Keep the phone fixed in a mount. |
+| Gear | In order: the standard gear value (PID A4, newer cars only); Ford gearbox values (mode 22, TCM 7E1, DIDs 11B3/16B3, used only once they agree with the calculated gear); otherwise calculated from engine speed ÷ road speed. The app learns each car's ratios over the first few drives. |
+| N / D / R | N when stopped; D or R from the phone's motion sensor as the car moves off. Keep the phone fixed in a mount. P is shown only if the car reports the parking brake (not found on any car yet). |
 | Brake light glow | Estimated from how fast the speed drops |
 
 Headlight and high-beam status aren't part of standard OBD-II, so they're only shown in demo mode.

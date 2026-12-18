@@ -27,6 +27,7 @@ import androidx.webkit.WebViewAssetLoader
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import com.obdcarinfo.app.obd.DirectionDetector
+import com.obdcarinfo.app.obd.GearEstimator
 import com.obdcarinfo.app.obd.ObdManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -114,6 +115,7 @@ class MainActivity : ComponentActivity() {
 
         direction = DirectionDetector(this)
         ObdManager.direction = direction
+        ObdManager.gears = GearEstimator(this)
 
         // Back closes the settings sheets first.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -165,6 +167,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         direction.stop()
+        ObdManager.gears?.save()
         super.onStop()
     }
 
