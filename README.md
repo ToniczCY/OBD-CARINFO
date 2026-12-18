@@ -1,0 +1,50 @@
+# OBD CarInfo
+
+An Android app for phones, foldables and tablets that shows live engine data from a
+generic ELM327 OBD-II dongle: RPM, boost, temperatures, speed, battery and 15 more values
+you can choose, plus engine fault codes. Your car is shown driving along a virtual road,
+with wheels that spin with its speed and P/D/R.
+
+## Install on your phone
+
+1. Open the [latest release](../../releases/latest) on your phone.
+2. Tap **OBD-CarInfo.apk** to download it, then open the file.
+3. If Android asks, allow installs from your browser or Files app, then tap **Install**.
+
+New versions install over the old one and keep your settings.
+
+## First use
+
+1. Pair the dongle in Android's Bluetooth settings (the PIN is usually 1234 or 0000).
+   Wi-Fi dongles: join the dongle's Wi-Fi network instead.
+2. Open **OBD CarInfo**, allow Bluetooth access, tap the gear icon, pick your dongle and tap **Connect**.
+3. With the ignition on, values appear within a few seconds. The car's make and year are read from the VIN.
+
+Settings also has: which tiles to show and their order, bar or psi for boost, your own car photo
+(a cut-out with a transparent background drives along the road), the car's name and logo,
+and a **demo mode** that plays a simulated drive without a car.
+
+## What comes from where
+
+| Shown | Source |
+| --- | --- |
+| RPM, speed, temperatures, boost and the other tiles | Standard OBD-II (any car from about 2008; some values only if your car reports them) |
+| Battery voltage | Measured by the dongle |
+| Fault codes, check engine light, Clear codes | Standard OBD-II modes 03, 07, 04 and PID 01 |
+| Make and year | The car's VIN |
+| P / D / R | Best guess: P when stopped; D or R from the phone's motion sensor as the car moves off. Keep the phone fixed in a mount. |
+| Brake light glow | Estimated from how fast the speed drops |
+
+Headlight and high-beam status aren't part of standard OBD-II, so they're only shown in demo mode.
+
+## Building
+
+Every push to `main` builds the APK with GitHub Actions (`.github/workflows/build-apk.yml`)
+and publishes it as a new release. To build locally, open the folder in Android Studio.
+
+The screen is `app/src/main/assets/app/index.html`, shown in a WebView. The OBD code is in
+`app/src/main/java/com/obdcarinfo/app/obd/`.
+
+`app/signing.keystore` is a signing key kept in the repo so every build installs as an update
+over the previous one. That's fine for a personal app, but anyone with the repo can sign an
+app with it, so make a private key before publishing the app anywhere.
