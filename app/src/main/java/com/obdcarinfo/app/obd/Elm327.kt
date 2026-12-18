@@ -3,6 +3,9 @@ package com.obdcarinfo.app.obd
 import kotlinx.coroutines.delay
 import java.io.IOException
 
+/** The dongle didn't finish replying in time (it may still be busy). */
+class DongleTimeout(cmd: String) : IOException("Dongle didn't answer \"$cmd\"")
+
 /** Talks the ELM327 AT-command protocol over any transport. */
 class Elm327(private val t: ObdTransport) {
 
@@ -33,12 +36,12 @@ class Elm327(private val t: ObdTransport) {
     enum class Probe { DATA, REFUSED, SILENT }
 
     /** Asks [module] for value [did]; returns the data bytes, or null if there's no such value. */
-    suspend fun readDid(module: String, did: Int, timeoutMs: Long = 800): IntArray? {
+    suspend fun readDid(module: String, did: Int, timeoutMs: Long = 2500): IntArray? {
         if (!isCan11) return null
         useHeader(module)
         val d = "%04X".format(did)
         val tag = "62$d"
-        val m = messages(command("22$d", timeoutMs)).firstOrNull { it.startsWith(tag) } ?: return null
+        val m = messages(commandOrNull("22$d", timeoutMs) ?: return null).firstOrNull { it.startsWith(tag) } ?: return null
         val hex = m.substring(tag.length)
         if (hex.length < 2) return null
         return IntArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16) }
@@ -50,7 +53,7 @@ class Elm327(private val t: ObdTransport) {
         useHeader(module)
         val d = "%04X".format(did)
         val tag = "62$d"
-        val raw = command("22$d", 1000)
+        val raw = commandOrNull("22$d", 2500) ?: return Triple(Probe.SILENT, null, "(no reply in 2.5 s)")
         val msgs = messages(raw)
         msgs.firstOrNull { it.startsWith(tag) }?.let { m ->
             val hex = m.substring(tag.length)
@@ -62,8 +65,8 @@ class Elm327(private val t: ObdTransport) {
     /** Checks a module is there with "tester present" (3E 00) and a standard ID request. Returns the raw replies. */
     suspend fun pingModule(module: String): Pair<Boolean, String> {
         useHeader(module)
-        val a = command("3E00", 1000)
-        val b = command("22F190", 1500)
+        val a = commandOrNull("3E00", 2500) ?: ""
+        val b = commandOrNull("22F190", 2500) ?: ""
         val present = messages(a).any { it.startsWith("7E") || it.startsWith("7F") } ||
             messages(b).any { it.startsWith("62") || it.startsWith("7F") }
         return present to "3E00 → ${a.trim().ifEmpty { "(nothing)" }} | 22F190 → ${b.trim().ifEmpty { "(nothing)" }}".take(200)
@@ -205,11 +208,33 @@ class Elm327(private val t: ObdTransport) {
                     }
                 }
             } else {
-                if (System.currentTimeMillis() > deadline) {
-                    throw IOException("Dongle didn't answer \"$cmd\"")
-                }
+                if (System.currentTimeMillis() > deadline) throw DongleTimeout(cmd)
                 delay(5) // also makes the loop cancellable
             }
+        }
+    }
+
+    /**
+     * Like [command], but a slow or missing reply returns null instead of failing. Afterwards it
+     * waits for the dongle's prompt so the next request doesn't get this reply.
+     */
+    suspend fun commandOrNull(cmd: String, timeoutMs: Long): String? = try {
+        command(cmd, timeoutMs)
+    } catch (e: DongleTimeout) {
+        resync()
+        null
+    }
+
+    private suspend fun resync() {
+        val input = t.input
+        val deadline = System.currentTimeMillis() + 3000
+        // a carriage return makes most dongles stop and print the prompt
+        runCatching { t.output.write("\r".toByteArray()); t.output.flush() }
+        while (System.currentTimeMillis() < deadline) {
+            if (input.available() > 0) {
+                val c = input.read()
+                if (c == '>'.code) { delay(50); drain(); return }
+            } else delay(10)
         }
     }
 

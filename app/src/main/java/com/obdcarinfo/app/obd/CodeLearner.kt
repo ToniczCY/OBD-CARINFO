@@ -171,7 +171,6 @@ object CodeLearner {
         total = dids.size * op.modules.size
         val notes = mutableListOf<String>()
         val rep = StringBuilder()
-        elm.fastTimeout(true)
         try {
             for (module in op.modules) {
                 val label = MODULES[module] ?: module
@@ -185,10 +184,17 @@ object CodeLearner {
                 }
                 opText = "Scanning $label"
                 val found = mutableListOf<Int>()
-                var silent = 0; var refused = 0; var shown = 0
+                var silent = 0; var refused = 0; var shown = 0; var quietRun = 0
                 for (did in dids) {
                     if (cancel) { message = "Scan stopped"; return }
                     val (r, _, raw) = elm.probeDid(module, did)
+                    quietRun = if (raw.startsWith("(no reply")) quietRun + 1 else 0
+                    if (quietRun >= 25) {
+                        rep.append("  stopped: 25 requests in a row with no reply\n")
+                        notes += "$label: stopped replying after ${found.size} values. Try again, or a better dongle may help."
+                        progress += dids.size - (dids.indexOf(did) + 1)
+                        break
+                    }
                     when (r) {
                         Elm327.Probe.DATA -> found += did
                         Elm327.Probe.REFUSED -> refused++
@@ -206,7 +212,6 @@ object CodeLearner {
                 notes += "$label: ${found.size} values" + if (found.isEmpty()) " (it answered, but had no values in these ranges; try Full scan)" else ""
             }
         } finally {
-            elm.fastTimeout(false)
             report = rep.toString()
             prefs.edit().putString("report", report).apply()
         }
