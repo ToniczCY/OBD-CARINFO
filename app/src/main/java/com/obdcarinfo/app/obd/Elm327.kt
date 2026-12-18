@@ -44,19 +44,33 @@ class Elm327(private val t: ObdTransport) {
         return IntArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16) }
     }
 
-    /** Like [readDid] but also tells a refusal ("no such value") apart from no answer at all. */
-    suspend fun probeDid(module: String, did: Int): Pair<Probe, IntArray?> {
-        if (!isCan11) return Probe.SILENT to null
+    /** Like [readDid] but also tells a refusal ("no such value") apart from no answer, and keeps the raw reply. */
+    suspend fun probeDid(module: String, did: Int): Triple<Probe, IntArray?, String> {
+        if (!isCan11) return Triple(Probe.SILENT, null, "not CAN 11-bit")
         useHeader(module)
         val d = "%04X".format(did)
         val tag = "62$d"
-        val msgs = messages(command("22$d", 800))
+        val raw = command("22$d", 1000)
+        val msgs = messages(raw)
         msgs.firstOrNull { it.startsWith(tag) }?.let { m ->
             val hex = m.substring(tag.length)
-            if (hex.length >= 2) return Probe.DATA to IntArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16) }
+            if (hex.length >= 2) return Triple(Probe.DATA, IntArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16) }, raw)
         }
-        return (if (msgs.any { it.startsWith("7F22") }) Probe.REFUSED else Probe.SILENT) to null
+        return Triple(if (msgs.any { it.startsWith("7F22") }) Probe.REFUSED else Probe.SILENT, null, raw)
     }
+
+    /** Checks a module is there with "tester present" (3E 00) and a standard ID request. Returns the raw replies. */
+    suspend fun pingModule(module: String): Pair<Boolean, String> {
+        useHeader(module)
+        val a = command("3E00", 1000)
+        val b = command("22F190", 1500)
+        val present = messages(a).any { it.startsWith("7E") || it.startsWith("7F") } ||
+            messages(b).any { it.startsWith("62") || it.startsWith("7F") }
+        return present to "3E00 → ${a.trim().ifEmpty { "(nothing)" }} | 22F190 → ${b.trim().ifEmpty { "(nothing)" }}".take(200)
+    }
+
+    /** Shorter reply timeout while scanning (100 ms); back to the default (200 ms) after. */
+    suspend fun fastTimeout(on: Boolean) { command(if (on) "ATST19" else "ATST32") }
 
     /** Resets and configures the dongle, then wakes the car's ECU. Returns the dongle's ID string. */
     suspend fun initialize(): String {

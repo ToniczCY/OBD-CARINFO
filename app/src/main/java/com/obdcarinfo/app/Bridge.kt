@@ -97,6 +97,45 @@ class Bridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun learnCancel() = CodeLearner.cancelOp()
 
+    // ---- maps, music, calls, settings ----
+
+    /** Web request for map search and routes, made natively so it carries an app User-Agent. */
+    @JavascriptInterface
+    fun fetch(url: String, id: String) = activity.httpGet(url, id)
+
+    @JavascriptInterface
+    fun openWaze(lat: Double, lon: Double) = activity.runOnUiThread { activity.openWaze(lat, lon) }
+
+    @JavascriptInterface
+    fun media(cmd: String, arg: Double) = MediaWatcher.command(cmd, arg.toLong())
+
+    @JavascriptInterface
+    fun callAnswer() = CallWatcher.answer()
+
+    @JavascriptInterface
+    fun callEnd() = CallWatcher.end()
+
+    @JavascriptInterface
+    fun perms(): String = activity.permsJson()
+
+    @JavascriptInterface
+    fun askPerm(name: String) = activity.runOnUiThread { activity.askPerm(name) }
+
+    @JavascriptInterface
+    fun getPrefs(): String = JSONObject().apply {
+        for (k in listOf("fullscreen", "dnd", "calls", "home")) put(k, UiPrefs.get(activity, k))
+    }.toString()
+
+    /** Returns "" when done, or why it couldn't be turned on. */
+    @JavascriptInterface
+    fun setPref(key: String, on: Boolean): String {
+        var result = ""
+        val latch = java.util.concurrent.CountDownLatch(1)
+        activity.runOnUiThread { result = activity.applyPref(key, on); latch.countDown() }
+        latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+        return result
+    }
+
     @JavascriptInterface
     fun openBluetoothSettings() = activity.runOnUiThread {
         runCatching { activity.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }

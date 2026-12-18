@@ -78,6 +78,7 @@ object CodeLearner {
     @Volatile private var testSignal: Signal? = null
     @Volatile private var testValue: String? = null
     @Volatile private var testRaw: String? = null
+    @Volatile private var report = ""
 
     /** Current state of each saved function, read while driving. */
     val live = ConcurrentHashMap<String, String>()
@@ -89,6 +90,7 @@ object CodeLearner {
             sc.keys().forEach { k -> val a = sc.getJSONArray(k); scanned[k] = (0 until a.length()).map { a.getInt(it) } }
             val sg = JSONObject(prefs.getString("signals", "{}")!!)
             sg.keys().forEach { k -> signals[k] = Signal.fromJson(sg.getJSONObject(k)) }
+            report = prefs.getString("report", "") ?: ""
         }
     }
 
@@ -110,7 +112,8 @@ object CodeLearner {
 
     fun requestRecord(func: String, state: String): String? {
         if (busy || pending != null) return "Busy, try again in a moment"
-        if (scanned.values.all { it.isEmpty() }) return "Scan the modules first"
+        if (scanned.isEmpty()) return "Scan the modules first (step 1), and wait for it to finish"
+        if (scanned.values.all { it.isEmpty() }) return "The last scan found no values in any module. Open Scan details below to see what the car answered"
         if (FUNCS[func]?.contains(state) != true) return "Unknown function"
         pending = Op.Record(func, state)
         return null
@@ -130,6 +133,7 @@ object CodeLearner {
         o.put("signals", JSONObject().apply { signals.forEach { (k, v) -> put(k, v.describe()) } })
         o.put("recordings", JSONObject().apply { recordings.forEach { (k, v) -> put(k, JSONArray(v.map { it.first })) } })
         o.put("standardCount", STANDARD_RANGES.sumOf { it.count() })
+        o.put("report", report)
         return o.toString()
     }
 
@@ -162,32 +166,49 @@ object CodeLearner {
     }
 
     private suspend fun scan(elm: Elm327, op: Op.Scan) {
-        if (!elm.isCan11) { message = "This car doesn't use the kind of network these requests need."; return }
+        if (!elm.isCan11) { message = "This car doesn't use the kind of network these requests need (11-bit CAN)."; return }
         val dids: List<Int> = if (op.full) (0x0000..0xFFFF).toList() else STANDARD_RANGES.flatMap { it.toList() }
         total = dids.size * op.modules.size
         val notes = mutableListOf<String>()
-        for (module in op.modules) {
-            opText = "Scanning ${MODULES[module] ?: module}"
-            val found = mutableListOf<Int>()
-            var silent = 0; var refused = 0; var checked = 0
-            for (did in dids) {
-                if (cancel) { message = "Scan stopped"; return }
-                val (r, _) = elm.probeDid(module, did)
-                when (r) {
-                    Elm327.Probe.DATA -> found += did
-                    Elm327.Probe.REFUSED -> refused++
-                    Elm327.Probe.SILENT -> silent++
+        val rep = StringBuilder()
+        elm.fastTimeout(true)
+        try {
+            for (module in op.modules) {
+                val label = MODULES[module] ?: module
+                opText = "Checking $label"
+                val (present, pingRaw) = elm.pingModule(module)
+                rep.append("$label ($module): $pingRaw\n")
+                if (!present) {
+                    notes += "$label: no answer. It may be on Ford's second network (MS-CAN), which needs a dongle with an MS-CAN switch."
+                    progress += dids.size
+                    continue
                 }
-                checked++; progress++
-                if (checked == 20 && found.isEmpty() && refused == 0) {
-                    notes += "${MODULES[module] ?: module}: no answer (it may be on Ford's second network, MS-CAN, which needs a dongle with an MS-CAN switch)"
-                    progress += dids.size - checked
-                    break
+                opText = "Scanning $label"
+                val found = mutableListOf<Int>()
+                var silent = 0; var refused = 0; var shown = 0
+                for (did in dids) {
+                    if (cancel) { message = "Scan stopped"; return }
+                    val (r, _, raw) = elm.probeDid(module, did)
+                    when (r) {
+                        Elm327.Probe.DATA -> found += did
+                        Elm327.Probe.REFUSED -> refused++
+                        Elm327.Probe.SILENT -> silent++
+                    }
+                    if (shown < 6 && (r != Elm327.Probe.REFUSED || shown < 3)) {
+                        rep.append("  22%04X → %s\n".format(did, raw.replace("\n", " ").trim().take(60).ifEmpty { "(nothing)" }))
+                        shown++
+                    }
+                    progress++
                 }
+                rep.append("  values: ${found.size}, refused: $refused, no reply: $silent\n")
+                scanned[module] = found
+                save()
+                notes += "$label: ${found.size} values" + if (found.isEmpty()) " (it answered, but had no values in these ranges; try Full scan)" else ""
             }
-            scanned[module] = found
-            save()
-            if (found.isNotEmpty()) notes += "${MODULES[module] ?: module}: ${found.size} values"
+        } finally {
+            elm.fastTimeout(false)
+            report = rep.toString()
+            prefs.edit().putString("report", report).apply()
         }
         message = notes.joinToString("\n")
     }

@@ -1,9 +1,28 @@
 # OBD CarInfo
 
+A car infotainment screen for Android phones, foldables and tablets: your car seen from above with
+live engine data on the left, a map with turn-by-turn directions on the right (plus **Open in Waze**),
+and what's playing in your music app along the bottom. Calls show as a bar on the dashboard.
+Dark or white, switching to dark after sunset or when the headlights come on.
+
 An Android app for phones, foldables and tablets that shows live engine data from a
 generic ELM327 OBD-II dongle: RPM, boost, temperatures, speed, battery and 15 more values
 you can choose, plus engine fault codes. Your car is shown driving along a virtual road,
 with wheels that spin with its speed and P/D/R.
+
+## Permissions it asks for
+
+| Permission | Used for |
+| --- | --- |
+| Bluetooth | Connecting to the dongle |
+| Location | Map, navigation, sunset time |
+| Notification access | Showing and controlling what your music app plays |
+| Phone, call log, contacts | Calls on the dashboard (answer, decline, caller name) |
+| Do Not Disturb access | "Silence pop-ups while it's open" |
+| Display over other apps | Bringing the dashboard back after a call |
+
+Map data © OpenStreetMap contributors; map style © CARTO; routes from the OSRM demo server; search by Nominatim.
+These are free services meant for light, personal use.
 
 ## Install on your phone
 

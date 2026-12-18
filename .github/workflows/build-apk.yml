@@ -23,6 +23,12 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Bundle the map library (Leaflet 1.9.4)
+        run: |
+          mkdir -p app/src/main/assets/app/leaflet
+          curl -fsSL https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js -o app/src/main/assets/app/leaflet/leaflet.min.js
+          curl -fsSL https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css -o app/src/main/assets/app/leaflet/leaflet.min.css
+
       - name: Build
         run: gradle --no-daemon :app:assembleRelease
 
