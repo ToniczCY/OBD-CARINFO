@@ -74,9 +74,9 @@ class Bridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
-    fun learnRecord(func: String, state: String): String {
+    fun learnRecord(func: String, state: String, listen: Boolean): String {
         if (!ObdManager.isConnected()) return "Connect to the car first"
-        return CodeLearner.requestRecord(func, state) ?: ""
+        return CodeLearner.requestRecord(func, state, listen) ?: ""
     }
 
     @JavascriptInterface

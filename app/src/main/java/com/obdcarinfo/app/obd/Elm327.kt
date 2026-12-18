@@ -215,6 +215,73 @@ class Elm327(private val t: ObdTransport) {
     }
 
     /**
+     * Listens to the car's own broadcast messages for [ms] milliseconds (ELM "monitor all").
+     * [cra] picks which message IDs to hear, e.g. "4XX" = 0x400–0x4FF, or one exact ID like "3B2".
+     * Returns the frames heard (ID and data bytes) and whether the dongle's buffer overflowed.
+     */
+    suspend fun monitor(cra: String, ms: Long, stopAfterFirst: Boolean = false): Pair<List<Pair<Int, IntArray>>, Boolean> {
+        command("ATH1")
+        command("ATCRA$cra")
+        header = "?" // receive filter changed: the next useHeader() sets it again
+        drain()
+        val frames = ArrayList<Pair<Int, IntArray>>()
+        var overflow = false
+        val line = StringBuilder()
+        fun take() {
+            val l = line.toString().uppercase().filterNot { it.isWhitespace() }
+            line.setLength(0)
+            if (l.isEmpty()) return
+            if ("BUFFER" in l || "FULL" in l) { overflow = true; return }
+            if (l.length < 5 || !l.all { it.isDigit() || it in 'A'..'F' }) return
+            val id = l.substring(0, 3).toInt(16)
+            val hex = l.substring(3)
+            frames += id to IntArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16) }
+        }
+        val input = t.input
+        t.output.write("ATMA\r".toByteArray(Charsets.US_ASCII)); t.output.flush()
+        val end = System.currentTimeMillis() + ms
+        val buf = ByteArray(512)
+        while (System.currentTimeMillis() < end && !(stopAfterFirst && frames.isNotEmpty())) {
+            val n = input.available()
+            if (n > 0) {
+                val r = input.read(buf, 0, minOf(n, buf.size))
+                for (i in 0 until r) {
+                    when (val c = (buf[i].toInt() and 0xFF).toChar()) {
+                        '\r', '\n' -> take()
+                        '>' -> Unit
+                        else -> line.append(c)
+                    }
+                }
+            } else delay(5)
+        }
+        // any key stops monitoring; wait for the prompt
+        t.output.write("\r".toByteArray()); t.output.flush()
+        val stopBy = System.currentTimeMillis() + 2000
+        var prompt = false
+        while (!prompt && System.currentTimeMillis() < stopBy) {
+            val n = input.available()
+            if (n > 0) {
+                val r = input.read(buf, 0, minOf(n, buf.size))
+                for (i in 0 until r) {
+                    when (val c = (buf[i].toInt() and 0xFF).toChar()) {
+                        '>' -> prompt = true
+                        '\r', '\n' -> take()
+                        else -> line.append(c)
+                    }
+                }
+            } else delay(5)
+        }
+        if (!prompt) resync()
+        command("ATH0")
+        command("ATCRA")
+        return frames to overflow
+    }
+
+    /** First broadcast frame with exactly this ID, or null if none arrives within [ms]. */
+    suspend fun readFrame(id: Int, ms: Long = 400): IntArray? =
+        monitor("%03X".format(id), ms, stopAfterFirst = true).first.firstOrNull { it.first == id }?.second
+
+    /**
      * Like [command], but a slow or missing reply returns null instead of failing. Afterwards it
      * waits for the dongle's prompt so the next request doesn't get this reply.
      */

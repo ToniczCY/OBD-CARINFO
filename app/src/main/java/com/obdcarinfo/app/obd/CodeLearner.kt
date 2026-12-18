@@ -43,7 +43,12 @@ object CodeLearner {
             return states.entries.firstOrNull { it.value == m }?.key
         }
 
-        fun describe() = "${MODULES[module] ?: module} $module · value %04X · byte ${byte + 1} · mask %02X".format(did, mask)
+        val broadcast get() = module == "CAN"
+
+        fun describe() = if (broadcast) "Broadcast message %03X · byte ${byte + 1} · mask %02X".format(did, mask)
+        else "${MODULES[module] ?: module} $module · value %04X · byte ${byte + 1} · mask %02X".format(did, mask)
+
+        suspend fun read(elm: Elm327): IntArray? = if (broadcast) elm.readFrame(did) else elm.readDid(module, did)
 
         fun toJson(): JSONObject = JSONObject().put("func", func).put("module", module).put("did", did).put("byte", byte)
             .put("mask", mask).put("states", JSONObject(states as Map<*, *>)).put("text", describe())
@@ -59,13 +64,15 @@ object CodeLearner {
 
     private sealed interface Op {
         data class Scan(val modules: List<String>, val full: Boolean) : Op
-        data class Record(val func: String, val state: String) : Op
+        data class Record(val func: String, val state: String, val listen: Boolean) : Op
     }
 
     private lateinit var prefs: SharedPreferences
     private val scanned = ConcurrentHashMap<String, List<Int>>()
     private val signals = ConcurrentHashMap<String, Signal>()
-    private val recordings = ConcurrentHashMap<String, MutableList<Pair<String, Map<String, IntArray>>>>()
+    /** func → recordings; each maps a key (module:value or CAN:id) to every reading seen. */
+    private val recordings = ConcurrentHashMap<String, MutableList<Pair<String, Map<String, List<IntArray>>>>>()
+    @Volatile private var lastOverflow = false
 
     @Volatile private var pending: Op? = null
     @Volatile private var cancel = false
@@ -110,12 +117,17 @@ object CodeLearner {
         return null
     }
 
-    fun requestRecord(func: String, state: String): String? {
+    fun requestRecord(func: String, state: String, listen: Boolean): String? {
         if (busy || pending != null) return "Busy, try again in a moment"
+        if (listen) {
+            if (FUNCS[func]?.contains(state) != true) return "Unknown function"
+            pending = Op.Record(func, state, true)
+            return null
+        }
         if (scanned.isEmpty()) return "Scan the modules first (step 1), and wait for it to finish"
         if (scanned.values.all { it.isEmpty() }) return "The last scan found no values in any module. Open Scan details below to see what the car answered"
         if (FUNCS[func]?.contains(state) != true) return "Unknown function"
-        pending = Op.Record(func, state)
+        pending = Op.Record(func, state, false)
         return null
     }
 
@@ -140,6 +152,7 @@ object CodeLearner {
     fun statusJson(): JSONObject = JSONObject()
         .put("busy", busy || pending != null).put("op", opText).put("progress", progress).put("total", total)
         .put("message", message).put("done", done)
+        .put("overflow", lastOverflow)
         .put("test", testValue ?: JSONObject.NULL).put("testRaw", testRaw ?: JSONObject.NULL)
 
     // ---- work, run from the polling loop while connected ----
@@ -152,7 +165,7 @@ object CodeLearner {
         try {
             when (op) {
                 is Op.Scan -> scan(elm, op)
-                is Op.Record -> record(elm, op)
+                is Op.Record -> if (op.listen) listen(elm, op) else record(elm, op)
             }
         } catch (e: CancellationException) {
             throw e
@@ -222,13 +235,35 @@ object CodeLearner {
         opText = "Recording ${op.state}"
         val list = scanned.entries.filter { it.value.isNotEmpty() }
         total = list.sumOf { it.value.size }
-        val snap = HashMap<String, IntArray>()
+        val snap = HashMap<String, List<IntArray>>()
         for ((module, dids) in list) {
             for (did in dids) {
                 if (cancel) { message = "Recording stopped"; return }
-                elm.readDid(module, did)?.let { snap["$module:$did"] = it }
+                elm.readDid(module, did)?.let { snap["$module:$did"] = listOf(it) }
                 progress++
             }
+        }
+        recordings.getOrPut(op.func) { mutableListOf() }.add(op.state to snap)
+    }
+
+    /** Listens to broadcast messages, one block of 256 IDs at a time, and keeps everything heard. */
+    private suspend fun listen(elm: Elm327, op: Op.Record) {
+        if (!elm.isCan11) { message = "This car doesn't use the kind of network listening needs (11-bit CAN)."; return }
+        opText = "Listening: ${op.state}"
+        total = 8
+        val snap = HashMap<String, MutableList<IntArray>>()
+        var overflow = false
+        for (block in 0..7) {
+            if (cancel) { message = "Recording stopped"; return }
+            val (frames, of) = elm.monitor("${block}XX", 900)
+            overflow = overflow || of
+            for ((id, data) in frames) snap.getOrPut("CAN:$id") { mutableListOf() }.add(data)
+            progress++
+        }
+        lastOverflow = overflow
+        if (snap.isEmpty()) {
+            message = "Heard no messages. The dongle may not support listening, or this network is quiet with the ignition off."
+            return
         }
         recordings.getOrPut(op.func) { mutableListOf() }.add(op.state to snap)
     }
@@ -236,20 +271,21 @@ object CodeLearner {
     /** Reads the candidate being tested and the saved functions. */
     suspend fun pollSignals(elm: Elm327, cycle: Int) {
         testSignal?.let { s ->
-            val d = elm.readDid(s.module, s.did)
+            val d = s.read(elm)
             testValue = s.decode(d) ?: if (d == null) "no answer" else "unknown"
             testRaw = d?.getOrNull(s.byte)?.let { "%02X".format(it) }
         }
         if (cycle % 3 != 0) return
         for (s in signals.values.sortedBy { it.module }) {
-            val v = s.decode(elm.readDid(s.module, s.did))
+            val v = s.decode(s.read(elm))
             if (v != null) live[s.func] = v else live.remove(s.func)
         }
     }
 
     /**
-     * Finds bytes that are identical within each recorded state and differ between states.
-     * Prefers changes in as few bits as possible. Returns up to 8 candidates as JSON.
+     * Finds a byte, and the bits in it, that stay the same every time a state is recorded and
+     * differ between states. Works for both asked values and broadcast messages (where a message
+     * is heard many times per recording). Returns up to 8 candidates as JSON, best first.
      */
     fun analyse(func: String): String {
         val recs = recordings[func].orEmpty()
@@ -260,31 +296,36 @@ object CodeLearner {
         data class Cand(val sig: Signal, val score: Int)
         val out = mutableListOf<Cand>()
         for (key in keys) {
-            val (module, didStr) = key.split(":")
-            val did = didStr.toInt()
-            val len = recs.minOf { it.second[key]!!.size }
+            val (module, idStr) = key.split(":")
+            val id = idStr.toInt()
+            val all = recs.flatMap { it.second[key]!! }
+            val len = all.minOf { it.size }
             for (b in 0 until len) {
-                // the value of this byte must be the same in every recording of a state
-                val perState = HashMap<String, Int>()
-                var ok = true
+                var common = 0xFF
+                val first = HashMap<String, Int>()
                 for ((st, snaps) in byState) {
-                    val vals = snaps.map { it[key]!![b] }.toSet()
-                    if (vals.size != 1) { ok = false; break }
-                    perState[st] = vals.first()
+                    val vals = snaps.flatMap { it[key]!! }.map { it[b] }
+                    val v0 = vals.first()
+                    var changing = 0
+                    for (v in vals) changing = changing or (v xor v0)
+                    common = common and changing.inv() and 0xFF
+                    first[st] = v0
                 }
-                if (!ok) continue
-                // bits that change between states
-                val base = perState.values.first()
-                val mask = perState.values.fold(0) { acc, v -> acc or (v xor base) }
+                if (common == 0) continue
+                val base = first.values.first() and common
+                var mask = 0
+                for (v in first.values) mask = mask or ((v and common) xor base)
                 if (mask == 0) continue
-                val masked = perState.mapValues { it.value and mask }
-                if (masked.values.toSet().size != states.size) continue // states must all look different
-                val bits = Integer.bitCount(mask)
+                val masked = first.mapValues { it.value and mask }
+                if (masked.values.toSet().size != states.size) continue
                 val repeats = byState.values.minOf { it.size }
-                val score = 100 - bits * 8 + (if (repeats >= 2) 30 else 0) + (if (module in listOf("726", "7E1", "760", "720")) 5 else 0)
-                out += Cand(Signal(func, module, did, b, mask, masked), score)
+                val score = 100 - Integer.bitCount(mask) * 8 + (if (repeats >= 2) 30 else 0) +
+                    (if (module == "CAN") minOf(15, all.size / 5) else if (module in listOf("726", "7E1", "760", "720")) 5 else 0)
+                out += Cand(Signal(func, module, id, b, mask, masked), score)
             }
         }
         return JSONArray(out.sortedByDescending { it.score }.take(8).map { it.sig.toJson().put("score", it.score) }).toString()
     }
+
+    fun overflowed() = lastOverflow
 }

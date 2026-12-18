@@ -58,11 +58,14 @@ and a **demo mode** that plays a simulated drive without a car.
 Headlights, high beam, handbrake, brake pedal and gear lever position aren't part of standard OBD-II.
 Use **Settings → Find car codes** to teach the app where your car keeps them:
 
-1. **Scan** asks each module (engine, gearbox, ABS, body, cluster…) which values it has, using
-   read-only mode 22 requests. Modules on Ford's second network (MS-CAN) need a dongle with an MS-CAN switch.
-2. **Train** a function: the app asks you to switch it back and forth (handbrake off, on, off, on) and records
-   every value each time.
-3. The app lists values that match every recording, best first. Test one live, then **Use this**.
+1. **Teach** a function: the app asks you to switch it back and forth (handbrake off, on, off, on) and
+   listens to the messages the car's modules broadcast to each other (ELM327 monitor mode, 256 IDs at a time).
+   No scan needed; about a minute per function.
+2. The app lists messages whose bits match every recording, best first. Test one live, then **Use this**.
+3. If listening finds nothing (some cheap dongles drop messages on a busy bus), **Other method: ask the modules**
+   scans each module's values with read-only mode 22 requests and teaches from those instead.
+
+Modules or messages on Ford's second network (MS-CAN) need a dongle with an MS-CAN switch.
 
 Trained codes then drive the dashboard: handbrake → P when stopped, gear lever → P/R/N/D,
 lights → indicators, brake pedal → brake light glow.
