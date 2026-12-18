@@ -163,6 +163,27 @@ button:focus-visible,select:focus-visible,input:focus-visible,label:focus-within
 .mk span{position:absolute;top:100%;margin-top:4px;white-space:nowrap;background:#000a;padding:1px 6px;border-radius:6px}
 .rng{display:flex;align-items:center;gap:12px;margin-top:12px;font-size:14px;color:var(--dim)}
 .rng input{flex:1;accent-color:var(--acc);height:44px}
+
+.say{font-size:20px;font-weight:600;margin:8px 0 2px;line-height:1.3}
+.lrow{display:flex;align-items:center;gap:10px;border-top:1px solid #222830;min-height:56px;padding:6px 0}
+.lrow:first-of-type{border-top:0}
+.lrow .t{flex:1;line-height:1.3;font-size:15px}
+.lrow .t small{display:block;color:var(--dim);font-size:12px}
+.lrow button{min-height:44px;padding:0 14px;border:0;border-radius:12px;background:#232830;color:#fff;font-weight:600;font-size:14px;cursor:pointer}
+.lrow button.pri{background:var(--acc);color:#04121f}
+.lrow input{width:22px;height:22px;accent-color:var(--acc);flex:none}
+.lbar{height:8px;border-radius:9px;background:#232830;overflow:hidden;margin-top:12px}
+.lbar u{display:block;height:100%;background:var(--acc);width:0}
+.lpt{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:13px;color:var(--dim)}
+.lpt span{flex:1}
+.lpt button{min-height:40px;padding:0 14px;border:0;border-radius:10px;background:#5a2a1f;color:#ffd2c7;font-weight:600;cursor:pointer}
+.lmsg{font-size:13px;color:#cfd5dc;white-space:pre-line;margin-top:10px}
+.lerr{font-size:14px;color:#ffb4a6;margin-top:10px}
+.cand{display:block;width:100%;text-align:left;border:0;border-radius:14px;background:#1f242b;color:#fff;padding:12px 14px;margin-top:8px;cursor:pointer;font-size:14px;line-height:1.35}
+.cand.sel{outline:2px solid var(--acc)}
+.cand small{display:block;color:var(--dim);font-size:12px}
+.reading{font-size:22px;font-weight:700;margin-top:10px}
+.reading small{font-size:13px;font-weight:500;color:var(--dim);margin-left:8px}
 </style>
 </head>
 <body>
@@ -230,6 +251,11 @@ button:focus-visible,select:focus-visible,input:focus-visible,label:focus-within
             <ul class="tlist" id="tlist"></ul>
           </div>
           <div class="sec">
+            <h4>Find car codes</h4>
+            <p class="note">Teach the app where your car keeps the handbrake, brake pedal, headlights and gear lever. Then it can show P, the lights and the brake lights from the car itself.</p>
+            <div class="pb"><button class="pri" id="openLearn">Open code finder</button></div>
+          </div>
+          <div class="sec">
             <h4>Gearbox</h4>
             <div class="ss" id="box"><button data-v="auto" aria-pressed="true">Automatic</button><button data-v="man" aria-pressed="false">Manual</button></div>
             <p class="note" id="gearNote" style="margin:10px 0 0"></p>
@@ -238,6 +264,11 @@ button:focus-visible,select:focus-visible,input:focus-visible,label:focus-within
             <h4>Boost unit</h4>
             <div class="ss" id="unit"><button data-v="bar" aria-pressed="true">bar</button><button data-v="psi" aria-pressed="false">psi</button></div>
           </div>
+        </div>
+
+        <div class="sheet" id="learnSheet" aria-label="Find car codes">
+          <div class="sh"><h3>Find car codes</h3><button class="ib" id="learnClose" aria-label="Back to settings"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></div>
+          <div id="lrn"></div>
         </div>
 
         <div class="sheet" id="calSheet" aria-label="Mark wheels and lights">
@@ -264,7 +295,7 @@ window.obd={
  onState(s){LIVE=s},
  setPosture(p){$('scr').classList.toggle('half',p=='half');svgKey=''},
  onPermission(){loadDongles();autoConnect()},
- back(){const c=$('calSheet'),s=$('set');if(c.classList.contains('open')){openSheet('set');return true}if(s.classList.contains('open')){closeSheets();return true}return false}};
+ back(){const c=$('calSheet'),s=$('set');if($('learnSheet').classList.contains('open')){closeLearn();return true}if(c.classList.contains('open')){openSheet('set');return true}if(s.classList.contains('open')){closeSheets();return true}return false}};
 
 /* ---- tiles catalogue: key, label, value → [text, unit], level 0..1, optional ---- */
 const f1=v=>v.toFixed(1),n0=v=>Math.round(v).toLocaleString('en-US'),sg=(v,d)=>(v>=0?'+':'−')+Math.abs(v).toFixed(d);
@@ -507,13 +538,15 @@ function step(dt){
 }
 /* readings from the simulation or from the car */
 function cur(){if(P.demo)return R;const r=Object.assign({},LIVE&&LIVE.readings||{});
- if(r.spd!=null&&LIVE.motion=='R')r.spd=-r.spd;
+ if(r.spd!=null&&(LIVE.lever?LIVE.lever=='R':LIVE.motion=='R'))r.spd=-r.spd;
  if(r.rate==null&&r.maf!=null)r.rate=r.maf/14.7/.745*3.6;return r}
 /* N when stopped (P only if the car reports the parking brake), R reversing, D or the gear number when moving forwards */
 function gearInfo(){
  if(P.demo){const v=R.spd;return{motion:Math.abs(v)<.5?'N':v<0?'R':'D',num:v>2&&sel=='D'?gear:null,park:null,src:'demo'}}
- const L=LIVE||{};return{motion:L.motion||'N',num:L.gearNum??null,park:L.park??null,src:L.gearSrc||null,pid:L.gearPid||null}}
+ const L=LIVE||{};return{motion:L.motion||'N',num:L.gearNum??null,park:L.park??null,lever:L.lever||null,src:L.gearSrc||null,pid:L.gearPid||null}}
 function gearNow(){const g=gearInfo();
+ if(g.lever&&g.lever!='D')return g.lever;
+ if(g.lever=='D')return g.num!=null?(P.box=='man'?String(g.num):'D'+g.num):'D';
  if(g.motion=='R')return'R';
  if(g.motion=='N')return g.park===true?'P':'N';
  if(g.num!=null)return P.box=='man'?String(g.num):'D'+g.num;
@@ -524,11 +557,12 @@ function showGearNote(){const g=gearInfo();
   stat()[3]?'Connect to see where the gear comes from.':
   g.src=='obd'||g.src=='ford'?`Reading the gear from the car (${g.pid}).`:
   'Calculated from engine speed and road speed. It learns your gear ratios over the first few drives, then shows the gear while you drive.';
- const full=t+' When stopped the app shows N; it shows P only if your car reports the parking brake, and so far no car data for this has been found.';
+ const end=g.lever?' P, R, N and D come from the gear lever code you trained.':g.park!=null?' When stopped it shows P with the handbrake on (trained code), otherwise N.':' When stopped it shows N. Train the handbrake or gear lever in Find car codes to show P.';
+ const full=t+end;
  if(full!=gearNoteKey){gearNoteKey=full;$('gearNote').textContent=full}}
 function isNight(){if(P.demo){const L=lightState();return!!(L&&L.head)}const h=new Date().getHours();return h>=18||h<6}
 function lightState(){if(stat()[3])return null;
- if(!P.demo)return{head:false,high:false,brake:!!LIVE.braking,rev:LIVE.motion=='R'};
+ if(!P.demo){const S=LIVE.sig||{};return{head:S.lowbeam=='On'||S.highbeam=='On',high:S.highbeam=='On',brake:!!LIVE.braking,rev:LIVE.lever?LIVE.lever=='R':LIVE.motion=='R'}}
  const name=PH[ph][0];return{head:true,high:false,brake:name=='stop'||(name=='wait'&&sel!='N'),rev:R.spd<-.3}}
 function stat(){
  if(P.demo)return['Demo mode: simulated drive','Demo','#a78bfa',null];
@@ -550,7 +584,8 @@ function draw(){
  showGearNote();
  const ch=$('chip');ch.textContent=short;ch.style.setProperty('--c',c);$('pst').textContent=long;
  const L=lightState();
- $('tLow').hidden=$('tHigh').hidden=!P.demo;
+ const SG=LIVE&&LIVE.sig||{};$('tLow').hidden=!(P.demo||'lowbeam' in SG);$('tHigh').hidden=!(P.demo||'highbeam' in SG);
+ if($('learnSheet').classList.contains('open'))learnTick();
  const fl=faultList(),mil=P.demo?!!(fl&&fl.length):!!(LIVE&&LIVE.mil);
  $('tLow').classList.toggle('on',!!L&&L.head&&!L.high);$('tHigh').classList.toggle('on',!!L&&L.high);$('tBrk').classList.toggle('on',!!L&&L.brake);$('tMil').classList.toggle('on',!!L&&mil);
  showVehicle();
@@ -591,6 +626,69 @@ $('pDis').addEventListener('click',()=>{if(BR)BR.disconnect()});
 $('btSet').addEventListener('click',()=>{if(BR)BR.openBluetoothSettings()});
 $('refresh').addEventListener('click',loadDongles);
 $('permBtn').addEventListener('click',()=>{if(BR)BR.requestPermission()});
+/* ---- Find car codes ---- */
+const FN={handbrake:'Handbrake',brake:'Brake pedal',lowbeam:'Low beam',highbeam:'High beam',lever:'Gear lever'};
+const SAY={handbrake:{Off:'Release the handbrake.',On:'Apply the handbrake.'},
+ brake:{Released:'Take your foot off the brake pedal.',Pressed:'Press and hold the brake pedal.'},
+ lowbeam:{Off:'Turn the headlights off.',On:'Turn on the low beam headlights.'},
+ highbeam:{Off:'Low beam on, high beam off.',On:'Turn on the high beam.'},
+ lever:{P:'Foot firmly on the brake, handbrake on. Move the lever to P.',R:'Keep your foot on the brake. Move the lever to R.',N:'Keep your foot on the brake. Move the lever to N.',D:'Keep your foot on the brake. Move the lever to D.'}};
+let LI=null,LV={view:'home',func:null,steps:[],si:0,wait:null,cands:[],ci:-1,err:''};
+const modSel=new Set(['7E0','7E1','760','726','720']);
+const esc=t=>String(t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+function ls(){return LIVE&&LIVE.learn||{busy:false,done:0,progress:0,total:0,op:'',message:''}}
+function loadLearn(){LI=null;if(BR&&BR.learnInfo)try{LI=JSON.parse(BR.learnInfo())}catch(e){}}
+function openLearn(){loadLearn();LV={view:'home',func:null,steps:[],si:0,wait:null,cands:[],ci:-1,err:''};renderLearn();openSheet('learnSheet')}
+function closeLearn(){if(BR&&BR.learnTest)BR.learnTest('');openSheet('set')}
+function progHtml(){return`<div id="lProg" hidden><div class="lbar"><u id="lBar"></u></div><div class="lpt"><span id="lPt"></span><button id="lStop">Stop</button></div></div>`}
+function renderLearn(){
+ const box=$('lrn'),live=!P.demo&&!stat()[3];let h='';
+ if(!BR||!LI){box.innerHTML='<div class="sec"><p class="note" style="margin:0">Open this in the app with your dongle to find codes.</p></div>';return}
+ const err=LV.err?`<div class="lerr">${esc(LV.err)}</div>`:'';
+ if(LV.view=='home'){
+  const mods=Object.entries(LI.modules),mins=Math.max(1,Math.round(LI.standardCount*[...modSel].length*.045/60));
+  h+=`<div class="sec"><h4>1. Scan the car's modules</h4><p class="note">Asks each module which values it has. It only reads; nothing in the car is changed. Do it once, parked, engine running or ignition on. About ${mins} min for the ticked modules.</p>`+
+   mods.map(([id,n])=>`<label class="lrow"><input type="checkbox" data-m="${id}" ${modSel.has(id)?'checked':''}><span class="t">${esc(n)} <small>${id} · ${LI.scanned[id]!=null?LI.scanned[id]+' values found':'not scanned yet'}</small></span></label>`).join('')+
+   `<div class="pb"><button class="pri" id="lScan" ${live?'':'disabled'}>Scan</button><button id="lFull" ${live?'':'disabled'}>Full scan</button></div><p class="note" style="margin:10px 0 0">Full scan checks every possible value, about ${Math.round(mins*11.6)} min. Use it only if training finds nothing.</p>${live?'':'<p class="note" style="margin:10px 0 0">Connect to the car first.</p>'}${progHtml()}<div class="lmsg" id="lMsg"></div>${err}</div>`;
+  h+=`<div class="sec"><h4>2. Train each function</h4><p class="note">Park somewhere safe. The app asks you to switch the function back and forth a few times and finds the value that follows it.</p>`+
+   Object.keys(LI.funcs).map(f=>`<div class="lrow"><span class="t">${FN[f]}<small>${LI.signals[f]?'Trained: '+esc(LI.signals[f]):'Not trained'}</small></span>${LI.signals[f]?`<button data-forget="${f}">Forget</button>`:''}<button class="pri" data-train="${f}" ${live?'':'disabled'}>${LI.signals[f]?'Retrain':'Train'}</button></div>`).join('')+`</div>`;
+ }else if(LV.view=='train'){
+  const st=LV.steps[LV.si];
+  h+=`<div class="sec"><h4>Train: ${FN[LV.func]}</h4><p class="note">Step ${LV.si+1} of ${LV.steps.length}. Car parked. Keep everything else the same while it records.</p><div class="say">${esc(SAY[LV.func][st])}</div><p class="note" style="margin:4px 0 0">Then tap Record and wait.</p>
+   <div class="pb"><button class="pri" id="lRec">Record ${esc(st)}</button><button id="lCancel">Cancel</button></div>${progHtml()}${err}</div>`;
+ }else{
+  h+=`<div class="sec"><h4>Results: ${FN[LV.func]}</h4>`;
+  if(!LV.cands.length)h+=`<p class="note">Nothing in the scanned modules followed the ${FN[LV.func].toLowerCase()} every time. Try training again, tick more modules and scan, or run a full scan. If the body module gave no answer, your dongle may not reach Ford's second network (MS-CAN).</p><div class="pb"><button class="pri" data-train="${LV.func}">Train again</button><button id="lHome">Back</button></div>`;
+  else h+=`<p class="note">Tap a match to test it, then switch the ${FN[LV.func].toLowerCase()} and check the reading follows. Best matches first.</p>`+
+   LV.cands.map((c,i)=>`<button class="cand ${i==LV.ci?'sel':''}" data-c="${i}">${esc(c.text)}<small>${Object.entries(c.states).map(([k,v])=>esc(k)+' = '+v.toString(16).toUpperCase().padStart(2,'0')).join(' · ')}</small></button>`).join('')+
+   (LV.ci>=0?`<div class="reading" id="lTest">…</div><div class="pb"><button class="pri" id="lUse">Use this</button><button id="lHome">Back</button></div>`:`<div class="pb"><button id="lHome">Back</button></div>`);
+  h+=err+'</div>';
+ }
+ box.innerHTML=h;learnTick(true)}
+function learnTick(force){
+ const s=ls(),pr=$('lProg');
+ if(pr){pr.hidden=!s.busy;if(s.busy){$('lBar').style.width=(s.total?s.progress/s.total*100:0)+'%';$('lPt').textContent=(s.op||'Working')+(s.total?` · ${s.progress} of ${s.total}`:'')}}
+ const msg=$('lMsg');if(msg&&!s.busy&&msg.textContent!=s.message)msg.textContent=s.message||'';
+ const t=$('lTest');if(t)t.innerHTML=esc(s.test??'…')+(s.testRaw?`<small>raw ${esc(s.testRaw)}</small>`:'');
+ const rec=$('lRec');if(rec)rec.disabled=s.busy;
+ if(LV.wait!=null&&!s.busy&&s.done>LV.wait){const kind=LV.waitKind;LV.wait=null;
+  if(kind=='scan'){loadLearn();renderLearn();return}
+  if(s.message){LV.err=s.message;renderLearn();return}
+  LV.err='';LV.si++;
+  if(LV.si>=LV.steps.length){try{LV.cands=JSON.parse(BR.learnAnalyze(LV.func))}catch(e){LV.cands=[]}LV.ci=-1;LV.view='results'}
+  renderLearn()}}
+$('lrn').addEventListener('change',e=>{const m=e.target.dataset.m;if(!m)return;e.target.checked?modSel.add(m):modSel.delete(m);renderLearn()});
+$('lrn').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!BR)return;
+ if(b.id=='lScan'||b.id=='lFull'){const r=BR.learnScan([...modSel].join(','),b.id=='lFull');if(r){LV.err=r;renderLearn();return}LV.err='';LV.wait=ls().done;LV.waitKind='scan';learnTick()}
+ else if(b.id=='lStop'){BR.learnCancel()}
+ else if(b.dataset.train){const f=b.dataset.train,st=LI.funcs[f];BR.learnClear(f);BR.learnTest('');LV={view:'train',func:f,steps:[...st,...st],si:0,wait:null,cands:[],ci:-1,err:''};renderLearn()}
+ else if(b.dataset.forget){BR.learnForget(b.dataset.forget);loadLearn();renderLearn()}
+ else if(b.id=='lRec'){const r=BR.learnRecord(LV.func,LV.steps[LV.si]);if(r){LV.err=r;renderLearn();return}LV.err='';LV.wait=ls().done;LV.waitKind='rec';b.disabled=true;learnTick()}
+ else if(b.id=='lCancel'||b.id=='lHome'){BR.learnCancel();BR.learnTest('');loadLearn();LV.view='home';LV.err='';renderLearn()}
+ else if(b.dataset.c!=null){LV.ci=+b.dataset.c;BR.learnTest(JSON.stringify(LV.cands[LV.ci]));renderLearn()}
+ else if(b.id=='lUse'){BR.learnSave(JSON.stringify(LV.cands[LV.ci]));loadLearn();LV.view='home';renderLearn()}});
+$('openLearn').addEventListener('click',openLearn);
+$('learnClose').addEventListener('click',closeLearn);
 function openSheet(id){document.querySelectorAll('.sheet').forEach(s=>s.classList.toggle('open',s.id==id));const f=$(id).querySelector('.ib');if(f)f.focus()}
 function closeSheets(){document.querySelectorAll('.sheet').forEach(s=>s.classList.remove('open'));$('openSet').focus()}
 $('openSet').addEventListener('click',()=>{loadDongles();openSheet('set')});

@@ -36,7 +36,17 @@ and a **demo mode** that plays a simulated drive without a car.
 | N / D / R | N when stopped; D or R from the phone's motion sensor as the car moves off. Keep the phone fixed in a mount. P is shown only if the car reports the parking brake (not found on any car yet). |
 | Brake light glow | Estimated from how fast the speed drops |
 
-Headlight and high-beam status aren't part of standard OBD-II, so they're only shown in demo mode.
+Headlights, high beam, handbrake, brake pedal and gear lever position aren't part of standard OBD-II.
+Use **Settings → Find car codes** to teach the app where your car keeps them:
+
+1. **Scan** asks each module (engine, gearbox, ABS, body, cluster…) which values it has, using
+   read-only mode 22 requests. Modules on Ford's second network (MS-CAN) need a dongle with an MS-CAN switch.
+2. **Train** a function: the app asks you to switch it back and forth (handbrake off, on, off, on) and records
+   every value each time.
+3. The app lists values that match every recording, best first. Test one live, then **Use this**.
+
+Trained codes then drive the dashboard: handbrake → P when stopped, gear lever → P/R/N/D,
+lights → indicators, brake pedal → brake light glow.
 
 ## Building
 

@@ -14,10 +14,55 @@ class Elm327(private val t: ObdTransport) {
     var isCan11 = true
         private set
 
+    /** Header (CAN ID) requests currently go to; 7DF = all engine modules (normal OBD). */
+    private var header = "7DF"
+
+    /**
+     * Points requests at one module, e.g. "7E1" (gearbox) or "726" (body). Also sets the
+     * receive filter to that module's reply ID (request ID + 8), or back to normal for 7DF.
+     */
+    suspend fun useHeader(h: String) {
+        val want = h.uppercase()
+        if (want == header) return
+        command("ATSH$want")
+        if (want == "7DF") command("ATCRA") else command("ATCRA" + (want.toInt(16) + 8).toString(16).uppercase())
+        header = want
+    }
+
+    /** Result of asking a module for one value (mode 22). */
+    enum class Probe { DATA, REFUSED, SILENT }
+
+    /** Asks [module] for value [did]; returns the data bytes, or null if there's no such value. */
+    suspend fun readDid(module: String, did: Int, timeoutMs: Long = 800): IntArray? {
+        if (!isCan11) return null
+        useHeader(module)
+        val d = "%04X".format(did)
+        val tag = "62$d"
+        val m = messages(command("22$d", timeoutMs)).firstOrNull { it.startsWith(tag) } ?: return null
+        val hex = m.substring(tag.length)
+        if (hex.length < 2) return null
+        return IntArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16) }
+    }
+
+    /** Like [readDid] but also tells a refusal ("no such value") apart from no answer at all. */
+    suspend fun probeDid(module: String, did: Int): Pair<Probe, IntArray?> {
+        if (!isCan11) return Probe.SILENT to null
+        useHeader(module)
+        val d = "%04X".format(did)
+        val tag = "62$d"
+        val msgs = messages(command("22$d", 800))
+        msgs.firstOrNull { it.startsWith(tag) }?.let { m ->
+            val hex = m.substring(tag.length)
+            if (hex.length >= 2) return Probe.DATA to IntArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16) }
+        }
+        return (if (msgs.any { it.startsWith("7F22") }) Probe.REFUSED else Probe.SILENT) to null
+    }
+
     /** Resets and configures the dongle, then wakes the car's ECU. Returns the dongle's ID string. */
     suspend fun initialize(): String {
         drain()
         val id = command("ATZ", 4000) // full reset
+        header = "7DF"
         delay(500)
         drain()
         for (c in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0")) {
@@ -57,6 +102,7 @@ class Elm327(private val t: ObdTransport) {
 
     /** Sends a mode-01 request for [pid]; returns the data bytes, or null if the car didn't answer. */
     suspend fun queryPid(pid: Int): IntArray? {
+        useHeader("7DF")
         val resp = command("01%02X".format(pid))
         val prefix = "41%02X".format(pid)
         val line = resp.lines().map { compact(it) }.firstOrNull { it.startsWith(prefix) } ?: return null
@@ -65,27 +111,12 @@ class Elm327(private val t: ObdTransport) {
         return IntArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16) }
     }
 
-    /**
-     * Manufacturer request (mode 22) to one module, e.g. header "7E1" (gearbox) and DID "11B3".
-     * Returns the data bytes, or null if the module didn't answer. Restores the normal header after.
-     */
-    suspend fun queryMode22(header: String, did: String): IntArray? {
-        if (!isCan11) return null
-        command("ATSH$header")
-        try {
-            val resp = command("22$did", 1500)
-            val prefix = "62$did".uppercase()
-            val line = resp.lines().map { compact(it) }.firstOrNull { it.startsWith(prefix) } ?: return null
-            val hex = line.substring(prefix.length).filter { it.isDigit() || it in 'A'..'F' }
-            if (hex.length < 2) return null
-            return IntArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16) }
-        } finally {
-            command("ATSH7DF")
-        }
-    }
+    /** Manufacturer request (mode 22), e.g. module "7E1" (gearbox) and value "11B3". */
+    suspend fun queryMode22(module: String, did: String): IntArray? = readDid(module, did.toInt(16), 1500)
 
     /** Reads trouble codes: mode "03" (stored, answer 43) or "07" (pending, answer 47). */
     suspend fun readDtcs(mode: String): List<String> {
+        useHeader("7DF")
         val tag = if (mode == "03") "43" else "47"
         val out = mutableListOf<String>()
         for (m in messages(command(mode, 6000))) {
@@ -109,11 +140,13 @@ class Elm327(private val t: ObdTransport) {
 
     /** Clears stored trouble codes and turns off the check engine light (mode 04). */
     suspend fun clearDtcs() {
+        useHeader("7DF")
         command("04", 6000)
     }
 
     /** Reads the 17-character VIN (mode 09, PID 02). */
     suspend fun readVin(): String? {
+        useHeader("7DF")
         val msgs = messages(command("0902", 6000)).filter { it.startsWith("4902") }
         if (msgs.isEmpty()) return null
         val hex = StringBuilder()

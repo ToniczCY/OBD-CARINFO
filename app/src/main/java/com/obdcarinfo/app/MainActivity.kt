@@ -26,6 +26,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.webkit.WebViewAssetLoader
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
+import com.obdcarinfo.app.obd.CodeLearner
 import com.obdcarinfo.app.obd.DirectionDetector
 import com.obdcarinfo.app.obd.GearEstimator
 import com.obdcarinfo.app.obd.ObdManager
@@ -115,6 +116,7 @@ class MainActivity : ComponentActivity() {
 
         direction = DirectionDetector(this)
         ObdManager.direction = direction
+        CodeLearner.init(this)
         ObdManager.gears = GearEstimator(this)
 
         // Back closes the settings sheets first.

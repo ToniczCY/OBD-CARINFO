@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.provider.Settings
 import android.webkit.JavascriptInterface
+import com.obdcarinfo.app.obd.CodeLearner
 import com.obdcarinfo.app.obd.DongleConfig
 import com.obdcarinfo.app.obd.ObdManager
 import org.json.JSONArray
@@ -59,6 +60,42 @@ class Bridge(private val activity: MainActivity) {
 
     @JavascriptInterface
     fun requestPermission() = activity.runOnUiThread { activity.requestBtPermission() }
+
+    // ---- Find car codes ----
+
+    @JavascriptInterface
+    fun learnInfo(): String = CodeLearner.info()
+
+    /** Returns "" when started, otherwise the reason it can't start. */
+    @JavascriptInterface
+    fun learnScan(modulesCsv: String, full: Boolean): String {
+        if (!ObdManager.isConnected()) return "Connect to the car first"
+        return CodeLearner.requestScan(modulesCsv.split(',').filter { it.isNotBlank() }, full) ?: ""
+    }
+
+    @JavascriptInterface
+    fun learnRecord(func: String, state: String): String {
+        if (!ObdManager.isConnected()) return "Connect to the car first"
+        return CodeLearner.requestRecord(func, state) ?: ""
+    }
+
+    @JavascriptInterface
+    fun learnAnalyze(func: String): String = CodeLearner.analyse(func)
+
+    @JavascriptInterface
+    fun learnTest(json: String) = CodeLearner.test(json.ifBlank { null })
+
+    @JavascriptInterface
+    fun learnSave(json: String) = CodeLearner.saveSignal(json)
+
+    @JavascriptInterface
+    fun learnForget(func: String) = CodeLearner.forget(func)
+
+    @JavascriptInterface
+    fun learnClear(func: String) = CodeLearner.clearRecordings(func)
+
+    @JavascriptInterface
+    fun learnCancel() = CodeLearner.cancelOp()
 
     @JavascriptInterface
     fun openBluetoothSettings() = activity.runOnUiThread {

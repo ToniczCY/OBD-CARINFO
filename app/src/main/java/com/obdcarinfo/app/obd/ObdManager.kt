@@ -96,6 +96,7 @@ object ObdManager {
     @Volatile private var readRequested = false
 
     fun setWanted(keys: Set<String>) { wanted = keys }
+    fun isConnected() = status == "connected"
     fun requestClearCodes() { clearRequested = true }
     fun requestReadCodes() { readRequested = true }
 
@@ -127,7 +128,7 @@ object ObdManager {
         status = s
         message = msg
         if (s != "connected") {
-            readings.clear(); mil = null; dtcs = null; direction?.reset(); gearNum = null; gearSrc = null
+            readings.clear(); mil = null; dtcs = null; CodeLearner.live.clear(); direction?.reset(); gearNum = null; gearSrc = null
         }
     }
 
@@ -151,9 +152,13 @@ object ObdManager {
         o.put("gearNum", if (on) gearNum ?: JSONObject.NULL else JSONObject.NULL)
         o.put("gearSrc", if (on) gearSrc ?: JSONObject.NULL else JSONObject.NULL)
         o.put("gearPid", if (on) gearPidName() else JSONObject.NULL)
-        // No standard way to read the parking brake, so P is never shown from live data yet.
-        o.put("park", JSONObject.NULL)
-        o.put("braking", on && d?.braking == true)
+        // Trained Ford codes (Settings → Find car codes): handbrake, brake pedal, lights, gear lever.
+        val sig = if (on) CodeLearner.live else emptyMap()
+        o.put("park", when (sig["handbrake"]) { "On" -> true; "Off" -> false; else -> JSONObject.NULL })
+        o.put("lever", sig["lever"] ?: JSONObject.NULL)
+        o.put("sig", JSONObject(sig as Map<*, *>))
+        o.put("braking", on && (d?.braking == true || sig["brake"] == "Pressed"))
+        o.put("learn", CodeLearner.statusJson())
         vin?.let { v ->
             val info = Vin.decode(v)
             o.put("vin", v)
@@ -207,6 +212,7 @@ object ObdManager {
     private suspend fun poll(elm: Elm327, supported: Set<Int>) {
         var cycle = 0
         while (currentCoroutineContext().isActive) {
+            CodeLearner.runPending(elm)
             if (clearRequested) {
                 clearRequested = false
                 elm.clearDtcs()
@@ -226,6 +232,7 @@ object ObdManager {
                 if ("bat" in w) elm.batteryVoltage()?.let { readings["bat"] = it.toDouble() }
             }
             updateGear(elm, supported, cycle)
+            CodeLearner.pollSignals(elm, cycle)
             if (cycle > 0 && cycle % 200 == 0) checkMil(elm)
             cycle++
             if (pids.isEmpty()) delay(500)
